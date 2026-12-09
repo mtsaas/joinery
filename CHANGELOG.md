@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/mtsaas/joinery/compare/joinery-v0.5.0...joinery-v0.6.0) (2026-12-09)
+
+
+### Features
+
+* copy a screenshot of the canvas to the clipboard ([df490db](https://github.com/mtsaas/joinery/commit/df490dbbc4a03e087d35893f1aea903303adb402))
+* copy a screenshot of the canvas to the clipboard ([24e733c](https://github.com/mtsaas/joinery/commit/24e733c1156c5c68ddc8697bf56f66bac7c2aa23))
+
 ## [0.5.0](https://github.com/mtsaas/joinery/compare/joinery-v0.4.0...joinery-v0.5.0) (2026-11-25)
 
 
