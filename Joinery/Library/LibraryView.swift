@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 import SwiftUI
 
 /// The window: a back panel with the tabs along its top, beside the window's buttons, and on it a raised surface with
@@ -517,7 +518,9 @@ struct ModelEditor: View {
     @State private var showsHistory = false
     @State private var showsSharing = false
     /// Where the canvas is in the window: inset on its surface, so its views' origins aren't its own.
-    @State private var canvasOrigin = CGPoint.zero
+    @State private var canvasFrame = CGRect.zero
+    /// Taking a screenshot: the controls over the canvas are hidden, so they aren't in it.
+    @State private var isSnapping = false
     /// An earlier version shown instead of the model, read-only, from the version history.
     @State private var preview: VersionHistory.Preview?
     /// With an earlier version shown: it, it and now together with the changes marked, or now.
@@ -528,6 +531,37 @@ struct ModelEditor: View {
     /// Lays out a version compared as `shown` is.
     private func layOut(_ target: OpenModel.Laid, as shown: DataModel, only: Set<Table.ID>? = nil) {
         open.layOut(target, as: shown, only: only)
+    }
+
+    /// Copies the canvas as it's shown, without the controls over it, to the clipboard as a PNG.
+    private func snapshot() async {
+        guard let window = NSApp.keyWindow else { return }
+        isSnapping = true
+        defer { isSnapping = false }
+        // ponytail: a fixed wait for the controls to fade from the screen; a frame callback if it ever catches them.
+        try? await Task.sleep(for: .milliseconds(120))
+        guard let image = try? await Self.capture(window, canvasFrame),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return NSSound.beep() }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(png, forType: .png)
+    }
+
+    /// The window's pixels in `rect`, in its content view's points from the top left, as the window server composites
+    /// them, glass and all. The process's own windows, so no Screen Recording permission is asked for.
+    private static func capture(_ window: NSWindow, _ rect: CGRect) async throws -> CGImage? {
+        let content = try await SCShareableContent.currentProcess
+        guard let shown = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return nil }
+        let filter = SCContentFilter(desktopIndependentWindow: shown)
+        let scale = CGFloat(filter.pointPixelScale)
+        let config = SCStreamConfiguration()
+        config.width = Int(filter.contentRect.width * scale)
+        config.height = Int(filter.contentRect.height * scale)
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        // The content view may start below a title bar.
+        let top = window.frame.height - (window.contentView?.frame.height ?? window.frame.height)
+        let pixels = CGRect(x: rect.minX * scale, y: (rect.minY + top) * scale, width: rect.width * scale, height: rect.height * scale)
+        return image.cropping(to: pixels.integral)
     }
 
     var body: some View {
@@ -564,7 +598,7 @@ struct ModelEditor: View {
             if comparison == .changes, let diff { layOut(sides.from, as: new, only: Set(diff.tables.filter { $0.value == .removed }.keys)) }
         }
         CanvasView(model: model, canvas: canvas, diff: diff)
-            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { canvasOrigin = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvasFrame = $0 }
             .overlay(alignment: .top) {
                 ZStack {
                     HStack(spacing: 8) {
@@ -613,9 +647,12 @@ struct ModelEditor: View {
                         })
                         .help("Focus mode: fade everything but the selection and what it's joined to, until turned off (F)")
                         .disabled(isComparing)
+                        Button("Screenshot", systemImage: "camera.viewfinder") { Task { await snapshot() } }
+                            .help("Copy a screenshot of the canvas as it's shown to the clipboard")
                     }
                 }
                 .padding(Panel.controlInset)
+                .opacity(isSnapping ? 0 : 1)
             }
             .overlay(alignment: .top) {
                 if let notice = open.notice {
@@ -631,7 +668,7 @@ struct ModelEditor: View {
             .overlay {
                 PresenceLayer(open: open, tables: model.wrappedValue.tables, canvas: canvas)
             }
-            .modifier(PresenceSharing(open: open, canvas: canvas, canvasOrigin: canvasOrigin))
+            .modifier(PresenceSharing(open: open, canvas: canvas, canvasOrigin: canvasFrame.origin))
             // At the bottom, clear of the version history's popover.
             .overlay(alignment: .bottom) {
                 if let preview, preview.before != nil {
